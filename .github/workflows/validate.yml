@@ -6,15 +6,22 @@ on:
   schedule:
     - cron: "0 0 * * *"
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: "ubuntu-latest"
     steps:
       - uses: "actions/checkout@v4"
+      # Both tools run from Docker images pinned by digest; bump them by hand.
       - name: HACS validation
-        uses: "hacs/action@main"
+        uses: "docker://ghcr.io/hacs/action@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1"
         with:
           category: "integration"
           ignore: brands
+          github_token: ${{ github.token }}
       - name: Hassfest validation
-        uses: "home-assistant/actions/hassfest@master"
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE":/github/workspace \
+            ghcr.io/home-assistant/hassfest@sha256:26397c976eabb4f614cb11359c84afab05eb17c53b633a0ef4a891e00c5fdc94

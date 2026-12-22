@@ -4,8 +4,6 @@ from unittest.mock import patch
 
 import pytest
 
-# Use the homeassistant custom component plugin but add our own fixture
-# pytest_plugins = "pytest_homeassistant_custom_component"
 
 from homeassistant.core import HomeAssistant
 
@@ -32,7 +30,7 @@ from custom_components.transport_nsw.const import (
 )
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_API_KEY, CONF_NAME
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.common import MockConfigEntry
 
 
 @pytest.fixture

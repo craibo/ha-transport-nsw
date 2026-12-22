@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, NoReturn
+from typing import Any
 
-from TransportNSW import TransportNSW
-import voluptuous as vol
+import probatio as vol
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -18,8 +17,13 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_API_KEY, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.selector import TextSelector
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
+from .api import InvalidAuth, InvalidStop, find_stops
 from .const import (
     CONF_DESTINATION,
     CONF_ROUTE,
@@ -28,13 +32,9 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_STOP,
 )
+from .validation import is_valid_api_key, is_valid_stop_id
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _raise_no_data() -> NoReturn:
-    """Raise ValueError for no data returned."""
-    raise ValueError("No data returned from API")
 
 
 def _generate_subentry_title(data: dict[str, Any]) -> str:
@@ -61,10 +61,12 @@ def _generate_subentry_title(data: dict[str, Any]) -> str:
     return " ".join(title_parts)
 
 
+API_KEY_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
 # Main entry schema - API key and optional name
 DATA_SCHEMA = vol.Schema(
     {
-        vol.Required(CONF_API_KEY): TextSelector(),
+        vol.Required(CONF_API_KEY): API_KEY_SELECTOR,
         vol.Optional(CONF_NAME, default=""): TextSelector(),
     }
 )
@@ -81,10 +83,23 @@ SUBENTRY_SCHEMA = vol.Schema(
 
 OPTIONS_SCHEMA = vol.Schema(
     {
-        vol.Optional(CONF_API_KEY, default=""): TextSelector(),
+        vol.Optional(CONF_API_KEY, default=""): API_KEY_SELECTOR,
         vol.Optional(CONF_NAME, default=DEFAULT_NAME): TextSelector(),
     }
 )
+
+
+async def _async_find_stops(
+    hass: HomeAssistant, api_key: str, stop_id: str
+) -> list[dict[str, Any]]:
+    """Look up a stop, turning request failures into ValueError."""
+    try:
+        return await hass.async_add_executor_job(find_stops, api_key, stop_id)
+    except InvalidAuth:
+        raise
+    except Exception as exc:
+        _LOGGER.error("Error connecting to Transport NSW API: %s", exc)
+        raise ValueError("Cannot connect to Transport NSW API") from exc
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
@@ -95,22 +110,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
     api_key = data[CONF_API_KEY]
     custom_name = data.get(CONF_NAME, "").strip()
 
-    # Test the API connection with a dummy stop ID
-    transport_nsw = TransportNSW()
-
-    try:
-        # Try to get departures with a known valid stop ID to validate the API key
-        # Using Central Station stop ID as a test
-        await hass.async_add_executor_job(
-            transport_nsw.get_departures, "10101100", "", "", api_key
-        )
-
-        # We don't care about the result content, just that the API key works
-        # Even if this specific stop has no departures, a valid API key should not raise
-
-    except Exception as exc:
-        _LOGGER.error("Error connecting to Transport NSW API: %s", exc)
-        raise ValueError("Cannot connect to Transport NSW API") from exc
+    # Central Station: any request shows whether the API accepts the key
+    await _async_find_stops(hass, api_key, "10101100")
 
     # Generate entry title
     if custom_name:
@@ -130,28 +131,8 @@ async def validate_subentry_input(
 
     Data has the keys from SUBENTRY_SCHEMA with values provided by the user.
     """
-    stop_id = data[CONF_STOP_ID]
-    route = data.get(CONF_ROUTE, "")
-    destination = data.get(CONF_DESTINATION, "")
-
-    # Test the API connection
-    transport_nsw = TransportNSW()
-
-    try:
-        # Try to get departures to validate the stop ID
-        result = await hass.async_add_executor_job(
-            transport_nsw.get_departures, stop_id, route, destination, api_key
-        )
-
-        # Check if we got a valid response
-        if result is None:
-            _raise_no_data()
-
-    except Exception as exc:
-        _LOGGER.error(
-            "Error connecting to Transport NSW API with stop %s: %s", stop_id, exc
-        )
-        raise ValueError("Cannot connect to Transport NSW API") from exc
+    if not await _async_find_stops(hass, api_key, data[CONF_STOP_ID]):
+        raise InvalidStop("Stop not found")
 
     # Generate enhanced title for the subentry
     return {"title": _generate_subentry_title(data)}
@@ -169,23 +150,33 @@ class TransportNSWConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            try:
-                info = await validate_input(self.hass, user_input)
-            except ValueError:
-                errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-exception-caught
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
+            user_input = {
+                **user_input,
+                CONF_API_KEY: user_input[CONF_API_KEY].strip(),
+            }
+            if not is_valid_api_key(user_input[CONF_API_KEY]):
+                errors["base"] = "invalid_auth"
             else:
-                return self.async_create_entry(
-                    title=info["title"],
-                    data=user_input,
-                )
+                try:
+                    info = await validate_input(self.hass, user_input)
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except ValueError:
+                    errors["base"] = "cannot_connect"
+                except Exception:  # pylint: disable=broad-exception-caught
+                    _LOGGER.exception("Unexpected exception")
+                    errors["base"] = "unknown"
+                else:
+                    return self.async_create_entry(
+                        title=info["title"],
+                        data=user_input,
+                    )
 
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, user_input),
             errors=errors,
+            description_placeholders={"url": "https://opendata.transport.nsw.gov.au/"},
         )
 
     @staticmethod
@@ -220,12 +211,26 @@ class TransportNSWOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
+        errors: dict[str, str] = {}
+        current_api_key = self.config_entry.data.get(CONF_API_KEY, "").strip()
+
         if user_input is not None:
+            # A blank API key means "keep the current one"
+            new_api_key = user_input.get(CONF_API_KEY, "").strip() or current_api_key
+            if not is_valid_api_key(new_api_key):
+                errors["base"] = "invalid_auth"
+            elif new_api_key != current_api_key:
+                try:
+                    await validate_input(self.hass, {CONF_API_KEY: new_api_key})
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except ValueError:
+                    errors["base"] = "cannot_connect"
+
+        if user_input is not None and not errors:
             # Check if name or API key was changed
             new_name = user_input.get(CONF_NAME, "").strip()
             current_name = self.config_entry.data.get(CONF_NAME, "").strip()
-            new_api_key = user_input.get(CONF_API_KEY, "").strip()
-            current_api_key = self.config_entry.data.get(CONF_API_KEY, "").strip()
 
             updates = {}
             title_update = None
@@ -252,7 +257,11 @@ class TransportNSWOptionsFlow(OptionsFlow):
                     api_suffix = api_key[-4:] if len(api_key) >= 4 else api_key
                     title_update = f"{DEFAULT_NAME} ({api_suffix})"
 
-            result = self.async_create_entry(title="", data=user_input)
+            # The API key lives only in entry data. Keep other stored options, such
+            # as the legacy route and destination filters.
+            options = {**self.config_entry.options, **user_input}
+            options.pop(CONF_API_KEY, None)
+            result = self.async_create_entry(title="", data=options)
 
             # Update config entry data and title if name was changed
             if updates:
@@ -268,23 +277,18 @@ class TransportNSWOptionsFlow(OptionsFlow):
 
             return result
 
-        # Prepare current values for the form
-        current_options = dict(self.config_entry.options)
-        # Include current values from config entry data
-        if (
-            CONF_API_KEY not in current_options
-            and CONF_API_KEY in self.config_entry.data
-        ):
-            current_options[CONF_API_KEY] = self.config_entry.data[CONF_API_KEY]
-        if CONF_NAME not in current_options and CONF_NAME in self.config_entry.data:
-            current_options[CONF_NAME] = self.config_entry.data[CONF_NAME]
+        # Never send the stored API key back to the frontend
+        suggested = {
+            CONF_NAME: self.config_entry.data.get(CONF_NAME, DEFAULT_NAME),
+            **self.config_entry.options,
+            **(user_input or {}),
+        }
+        suggested.pop(CONF_API_KEY, None)
 
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                OPTIONS_SCHEMA,
-                user_input or current_options,
-            ),
+            data_schema=self.add_suggested_values_to_schema(OPTIONS_SCHEMA, suggested),
+            errors=errors,
         )
 
 
@@ -316,6 +320,14 @@ class TransportNSWSubentryFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = {
+                **user_input,
+                CONF_STOP_ID: user_input[CONF_STOP_ID].strip(),
+            }
+            if not is_valid_stop_id(user_input[CONF_STOP_ID]):
+                errors["base"] = "invalid_stop_id"
+
+        if user_input is not None and not errors:
             # Get the parent entry to access the API key
             parent_entry = self._get_entry()
             api_key = parent_entry.data[CONF_API_KEY]
@@ -333,6 +345,10 @@ class TransportNSWSubentryFlowHandler(ConfigSubentryFlow):
                     data=user_input,
                     unique_id=unique_id,
                 )
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
+            except InvalidStop:
+                errors["base"] = "stop_not_found"
             except ValueError:
                 errors["base"] = "cannot_connect"
             except Exception:  # pylint: disable=broad-exception-caught
@@ -355,6 +371,14 @@ class TransportNSWSubentryFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = {
+                **user_input,
+                CONF_STOP_ID: user_input[CONF_STOP_ID].strip(),
+            }
+            if not is_valid_stop_id(user_input[CONF_STOP_ID]):
+                errors["base"] = "invalid_stop_id"
+
+        if user_input is not None and not errors:
             # Get the parent entry to access the API key
             parent_entry = self._get_entry()
             api_key = parent_entry.data[CONF_API_KEY]
@@ -368,6 +392,10 @@ class TransportNSWSubentryFlowHandler(ConfigSubentryFlow):
                     title=info["title"],
                     data_updates=user_input,
                 )
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
+            except InvalidStop:
+                errors["base"] = "stop_not_found"
             except ValueError:
                 errors["base"] = "cannot_connect"
             except Exception:  # pylint: disable=broad-exception-caught

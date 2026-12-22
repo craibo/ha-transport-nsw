@@ -26,7 +26,7 @@ from custom_components.transport_nsw.sensor import (
     TransportNSWSensor,
     async_setup_entry,
 )
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.common import MockConfigEntry
 
 
 class TestAsyncSetupEntry:

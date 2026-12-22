@@ -19,7 +19,7 @@ from custom_components.transport_nsw.const import (
     DOMAIN,
     SUBENTRY_TYPE_STOP,
 )
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.common import MockConfigEntry
 
 
 class TestAsyncSetupEntry:

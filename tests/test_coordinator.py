@@ -25,7 +25,7 @@ from custom_components.transport_nsw.coordinator import (
     _get_value,
     _raise_update_failed,
 )
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from tests.common import MockConfigEntry
 
 
 class TestCoordinatorHelperFunctions:

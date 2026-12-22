@@ -1,19 +1,16 @@
 # Testing dependencies for Transport NSW Home Assistant Integration
+# Requires Python 3.14.2 or newer (Home Assistant 2026.12).
 
 # Core testing framework
-pytest>=7.4.0
-pytest-asyncio>=0.21.0
-pytest-cov>=4.1.0
-pytest-homeassistant-custom-component>=0.13.0
+pytest>=9.0.3
+pytest-asyncio>=1.0.0
+pytest-cov>=6.0.0
 
 # Home Assistant testing
-homeassistant>=2025.9.0
+homeassistant>=2026.12.2
 
 # Required dependencies from manifest.json
-PyTransportNSW==0.1.1
-
-# Core HA dependencies for testing
-voluptuous>=0.13.1
+PyTransportNSW>=0.1.1
 
 # Development and testing utilities
 black>=23.0.0

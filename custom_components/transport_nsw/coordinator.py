@@ -24,6 +24,7 @@ from .const import (
     CONF_STOP_ID,
     DEFAULT_NAME,
 )
+from .validation import is_valid_stop_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -111,10 +112,15 @@ class TransportNSWCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from Transport NSW."""
+        # Entries saved before validation existed may hold an unsafe stop ID
+        stop_id = self.stop_id.strip()
+        if not is_valid_stop_id(stop_id):
+            _raise_update_failed("Invalid stop ID, please reconfigure this stop")
+
         try:
             data = await self.hass.async_add_executor_job(
                 self.transport_nsw.get_departures,
-                self.stop_id,
+                stop_id,
                 self.route,
                 self.destination,
                 self.api_key,
