@@ -13,7 +13,6 @@ from custom_components.transport_nsw.config_flow import (
     TransportNSWOptionsFlow,
     TransportNSWSubentryFlowHandler,
     _generate_subentry_title,
-    _raise_no_data,
     validate_input,
     validate_subentry_input,
 )
@@ -29,11 +28,6 @@ from tests.common import MockConfigEntry
 
 class TestConfigFlowHelperFunctions:
     """Test config flow helper functions."""
-
-    def test_raise_no_data(self):
-        """Test _raise_no_data helper function."""
-        with pytest.raises(ValueError, match="No data returned from API"):
-            _raise_no_data()
 
     def test_generate_subentry_title_with_custom_name(self):
         """Test _generate_subentry_title with custom name."""
@@ -72,9 +66,7 @@ class TestValidationFunctions:
     @pytest.mark.asyncio
     async def test_validate_input_success(self, hass: HomeAssistant):
         """Test successful input validation."""
-        with patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.return_value = {"route": "T1"}
+        with patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
             # Mock hass.async_add_executor_job to return the API response
             hass.async_add_executor_job.return_value = {"route": "T1"}
@@ -84,16 +76,14 @@ class TestValidationFunctions:
 
             assert result["title"] == "Custom Name"
             hass.async_add_executor_job.assert_called_once_with(
-                mock_transport_instance.get_departures,
-                "10101100", "", "", "test_api_key"
+                mock_find,
+                "test_api_key", "10101100"
             )
 
     @pytest.mark.asyncio
     async def test_validate_input_success_no_custom_name(self, hass: HomeAssistant):
         """Test successful input validation without custom name."""
-        with patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.return_value = {"route": "T1"}
+        with patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
             # Mock hass.async_add_executor_job to return the API response
             hass.async_add_executor_job.return_value = {"route": "T1"}
@@ -106,9 +96,7 @@ class TestValidationFunctions:
     @pytest.mark.asyncio
     async def test_validate_input_short_api_key(self, hass: HomeAssistant):
         """Test input validation with short API key."""
-        with patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.return_value = {"route": "T1"}
+        with patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
             # Mock hass.async_add_executor_job to return the API response
             hass.async_add_executor_job.return_value = {"route": "T1"}
@@ -121,9 +109,7 @@ class TestValidationFunctions:
     @pytest.mark.asyncio
     async def test_validate_input_api_error(self, hass: HomeAssistant):
         """Test input validation with API error."""
-        with patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.side_effect = Exception("API Error")
+        with patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
             # Mock hass.async_add_executor_job to raise the exception
             hass.async_add_executor_job.side_effect = Exception("API Error")
@@ -136,9 +122,7 @@ class TestValidationFunctions:
     @pytest.mark.asyncio
     async def test_validate_subentry_input_success(self, hass: HomeAssistant):
         """Test successful subentry input validation."""
-        with patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.return_value = {"route": "T1"}
+        with patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
             # Mock hass.async_add_executor_job to return the API response
             hass.async_add_executor_job.return_value = {"route": "T1"}
@@ -148,31 +132,26 @@ class TestValidationFunctions:
 
             assert result["title"] == "Stop 123 (T1 → Hornsby)"
             hass.async_add_executor_job.assert_called_once_with(
-                mock_transport_instance.get_departures,
-                "123", "T1", "Hornsby", "test_api_key"
+                mock_find,
+                "test_api_key", "123"
             )
 
     @pytest.mark.asyncio
-    async def test_validate_subentry_input_none_response(self, hass: HomeAssistant):
-        """Test subentry validation with None response."""
-        with patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.return_value = None
+    async def test_validate_subentry_input_unknown_stop(self, hass: HomeAssistant):
+        """Test subentry validation with an unknown stop."""
+        with patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
-            # Mock hass.async_add_executor_job to return None
-            hass.async_add_executor_job.return_value = None
+            hass.async_add_executor_job.return_value = []
             
             data = {CONF_STOP_ID: "123"}
 
-            with pytest.raises(ValueError, match="Cannot connect to Transport NSW API"):
+            with pytest.raises(ValueError, match="Stop not found"):
                 await validate_subentry_input(hass, "test_api_key", data)
 
     @pytest.mark.asyncio
     async def test_validate_subentry_input_api_error(self, hass: HomeAssistant):
         """Test subentry validation with API error."""
-        with patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.side_effect = Exception("API Error")
+        with patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
             # Mock hass.async_add_executor_job to raise the exception
             hass.async_add_executor_job.side_effect = Exception("API Error")
@@ -441,10 +420,8 @@ class TestTransportNSWSubentryFlowHandler:
         hass.async_add_executor_job.return_value = {"route": "T1"}
         
         with patch.object(flow, '_get_entry', return_value=parent_entry), \
-             patch("custom_components.transport_nsw.config_flow.TransportNSW") as mock_transport_class:
+             patch("custom_components.transport_nsw.config_flow.find_stops") as mock_find:
             
-            mock_transport_instance = mock_transport_class.return_value
-            mock_transport_instance.get_departures.return_value = {"route": "T1"}
             
             result = await flow.async_step_user({
                 CONF_STOP_ID: "123", 

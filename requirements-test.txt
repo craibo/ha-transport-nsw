@@ -10,7 +10,7 @@ pytest-cov>=6.0.0
 homeassistant>=2026.12.2
 
 # Required dependencies from manifest.json
-PyTransportNSW==0.1.1
+PyTransportNSW>=0.1.1
 
 # Development and testing utilities
 black>=23.0.0

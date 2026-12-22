@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, NoReturn
+from typing import Any
 
 import probatio as vol
-from TransportNSW import TransportNSW
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -24,6 +23,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from .api import InvalidAuth, InvalidStop, find_stops
 from .const import (
     CONF_DESTINATION,
     CONF_ROUTE,
@@ -35,11 +35,6 @@ from .const import (
 from .validation import is_valid_api_key, is_valid_stop_id
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _raise_no_data() -> NoReturn:
-    """Raise ValueError for no data returned."""
-    raise ValueError("No data returned from API")
 
 
 def _generate_subentry_title(data: dict[str, Any]) -> str:
@@ -94,6 +89,19 @@ OPTIONS_SCHEMA = vol.Schema(
 )
 
 
+async def _async_find_stops(
+    hass: HomeAssistant, api_key: str, stop_id: str
+) -> list[dict[str, Any]]:
+    """Look up a stop, turning request failures into ValueError."""
+    try:
+        return await hass.async_add_executor_job(find_stops, api_key, stop_id)
+    except InvalidAuth:
+        raise
+    except Exception as exc:
+        _LOGGER.error("Error connecting to Transport NSW API: %s", exc)
+        raise ValueError("Cannot connect to Transport NSW API") from exc
+
+
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
     """Validate the user input allows us to connect.
 
@@ -102,22 +110,8 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
     api_key = data[CONF_API_KEY]
     custom_name = data.get(CONF_NAME, "").strip()
 
-    # Test the API connection with a dummy stop ID
-    transport_nsw = TransportNSW()
-
-    try:
-        # Try to get departures with a known valid stop ID to validate the API key
-        # Using Central Station stop ID as a test
-        await hass.async_add_executor_job(
-            transport_nsw.get_departures, "10101100", "", "", api_key
-        )
-
-        # We don't care about the result content, just that the API key works
-        # Even if this specific stop has no departures, a valid API key should not raise
-
-    except Exception as exc:
-        _LOGGER.error("Error connecting to Transport NSW API: %s", exc)
-        raise ValueError("Cannot connect to Transport NSW API") from exc
+    # Central Station: any request shows whether the API accepts the key
+    await _async_find_stops(hass, api_key, "10101100")
 
     # Generate entry title
     if custom_name:
@@ -137,28 +131,8 @@ async def validate_subentry_input(
 
     Data has the keys from SUBENTRY_SCHEMA with values provided by the user.
     """
-    stop_id = data[CONF_STOP_ID]
-    route = data.get(CONF_ROUTE, "")
-    destination = data.get(CONF_DESTINATION, "")
-
-    # Test the API connection
-    transport_nsw = TransportNSW()
-
-    try:
-        # Try to get departures to validate the stop ID
-        result = await hass.async_add_executor_job(
-            transport_nsw.get_departures, stop_id, route, destination, api_key
-        )
-
-        # Check if we got a valid response
-        if result is None:
-            _raise_no_data()
-
-    except Exception as exc:
-        _LOGGER.error(
-            "Error connecting to Transport NSW API with stop %s: %s", stop_id, exc
-        )
-        raise ValueError("Cannot connect to Transport NSW API") from exc
+    if not await _async_find_stops(hass, api_key, data[CONF_STOP_ID]):
+        raise InvalidStop("Stop not found")
 
     # Generate enhanced title for the subentry
     return {"title": _generate_subentry_title(data)}
@@ -185,6 +159,8 @@ class TransportNSWConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 try:
                     info = await validate_input(self.hass, user_input)
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
                 except ValueError:
                     errors["base"] = "cannot_connect"
                 except Exception:  # pylint: disable=broad-exception-caught
@@ -200,6 +176,7 @@ class TransportNSWConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, user_input),
             errors=errors,
+            description_placeholders={"url": "https://opendata.transport.nsw.gov.au/"},
         )
 
     @staticmethod
@@ -242,6 +219,13 @@ class TransportNSWOptionsFlow(OptionsFlow):
             new_api_key = user_input.get(CONF_API_KEY, "").strip() or current_api_key
             if not is_valid_api_key(new_api_key):
                 errors["base"] = "invalid_auth"
+            elif new_api_key != current_api_key:
+                try:
+                    await validate_input(self.hass, {CONF_API_KEY: new_api_key})
+                except InvalidAuth:
+                    errors["base"] = "invalid_auth"
+                except ValueError:
+                    errors["base"] = "cannot_connect"
 
         if user_input is not None and not errors:
             # Check if name or API key was changed
@@ -361,6 +345,10 @@ class TransportNSWSubentryFlowHandler(ConfigSubentryFlow):
                     data=user_input,
                     unique_id=unique_id,
                 )
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
+            except InvalidStop:
+                errors["base"] = "stop_not_found"
             except ValueError:
                 errors["base"] = "cannot_connect"
             except Exception:  # pylint: disable=broad-exception-caught
@@ -404,6 +392,10 @@ class TransportNSWSubentryFlowHandler(ConfigSubentryFlow):
                     title=info["title"],
                     data_updates=user_input,
                 )
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
+            except InvalidStop:
+                errors["base"] = "stop_not_found"
             except ValueError:
                 errors["base"] = "cannot_connect"
             except Exception:  # pylint: disable=broad-exception-caught

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Transport NSW setup",
-        "description": "Set up Transport NSW to get real-time departure information.\n\nTo get a free API key:\n1. Go to [Transport NSW Open Data](https://opendata.transport.nsw.gov.au/)\n2. Register an account\n3. Create a new application\n4. Add the 'Trip Planner APIs' to your application\n\nAfter setup, you can add individual stops as subentries.",
+        "description": "Set up Transport NSW to get real-time departure information.\n\nTo get a free API key:\n1. Go to [Transport NSW Open Data]({url})\n2. Register an account\n3. Create a new application\n4. Add the 'Trip Planner APIs' to your application\n\nAfter setup, you can add individual stops as subentries.",
         "data": {
           "api_key": "API key",
           "name": "Name"
@@ -12,7 +12,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to Transport NSW API. Please check your API key.",
-      "invalid_auth": "The API key is empty or contains spaces or unsupported characters.",
+      "invalid_auth": "The API key was rejected. Check it is correct and has no spaces.",
       "unknown": "Unknown error occurred"
     }
   },
@@ -28,7 +28,8 @@
       }
     },
     "error": {
-      "invalid_auth": "The API key contains spaces or unsupported characters."
+      "invalid_auth": "The API key was rejected. Check it is correct and has no spaces.",
+      "cannot_connect": "Failed to connect to Transport NSW API. Try again."
     }
   },
   "config_subentries": {
@@ -61,9 +62,11 @@
       },
       "entry_type": "Transport stop",
       "error": {
-        "cannot_connect": "Failed to connect to Transport NSW API. Please check your stop ID.",
+        "cannot_connect": "Failed to connect to Transport NSW API. Try again.",
         "unknown": "Unknown error occurred",
-        "invalid_stop_id": "Invalid stop ID. Use only letters, numbers, hyphens and underscores (32 characters maximum)."
+        "invalid_stop_id": "Invalid stop ID. Use only letters, numbers, hyphens and underscores (32 characters maximum).",
+        "invalid_auth": "The API key was rejected. Update it in the integration options.",
+        "stop_not_found": "Transport NSW has no stop with this ID."
       }
     }
   }

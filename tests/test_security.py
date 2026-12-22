@@ -69,12 +69,12 @@ async def test_subentry_flow_rejects_unsafe_stop_id(hass, stop_id):
 @pytest.mark.asyncio
 async def test_subentry_flow_strips_stop_id(hass):
     """Surrounding whitespace is removed before use and storage."""
-    hass.async_add_executor_job = AsyncMock(return_value={})
+    hass.async_add_executor_job = AsyncMock(return_value=[{"id": "10101100"}])
 
     result = await _subentry_flow(hass).async_step_user({CONF_STOP_ID: " 10101100 "})
 
     assert result["data"][CONF_STOP_ID] == "10101100"
-    assert hass.async_add_executor_job.call_args.args[1] == "10101100"
+    assert hass.async_add_executor_job.call_args.args[2] == "10101100"
 
 
 @pytest.mark.asyncio

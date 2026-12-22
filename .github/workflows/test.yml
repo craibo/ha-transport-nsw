@@ -41,10 +41,8 @@ jobs:
     - name: Test with pytest
       run: |
         pytest tests/ -v --tb=short
-      continue-on-error: true
     
     - name: Type check with mypy
       run: |
         pip install mypy
         mypy custom_components/transport_nsw --ignore-missing-imports
-      continue-on-error: true
