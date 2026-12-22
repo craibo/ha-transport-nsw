@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
@@ -14,6 +14,12 @@ PLATFORMS: list[Platform] = [Platform.SENSOR]
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Transport NSW from a config entry."""
     hass.data.setdefault(DOMAIN, {})
+
+    # Earlier versions also copied the API key into options
+    if CONF_API_KEY in entry.options:
+        options = dict(entry.options)
+        del options[CONF_API_KEY]
+        hass.config_entries.async_update_entry(entry, options=options)
 
     # Set up an update listener to handle config changes (including subentry updates)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
